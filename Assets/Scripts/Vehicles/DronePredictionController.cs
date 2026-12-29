@@ -3,13 +3,12 @@ using FishNet.Object;
 using FishNet.Object.Prediction;
 using FishNet.Transporting;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace TankPrediction
 {
     /// <summary>
     /// Client-side predicted quadcopter, flown through the same <see cref="AimCamera"/> as the
-    /// vehicles. The drone turns to face where the camera looks, and WASD flies it relative to
+    /// vehicles. With a KeyboardVehicleInput, the drone turns to face where the camera looks, and WASD flies it relative to
     /// that heading: W forward, S back, A and D sideways. Space climbs, Left Ctrl or C descends,
     /// Left Shift is a speed boost, and holding Left Alt keeps the heading still so you can look
     /// around while it flies on. Let go of everything and it holds its position.
@@ -84,8 +83,6 @@ namespace TankPrediction
         [Header("Camera")]
         [Tooltip("The operator's camera; the drone faces where it looks. Empty = the AimCamera inside this NetworkObject.")]
         [SerializeField] private AimCamera _aimCamera;
-        [Tooltip("Hold to keep the heading still and look around without turning the drone.")]
-        [SerializeField] private Key _freeLookKey = Key.LeftAlt;
 
         [Header("Looks")]
         [Tooltip("Tilted toward the way it is accelerating and moving, like a real quadcopter. Must sit under the graphical object.")]
@@ -108,6 +105,11 @@ namespace TankPrediction
         /// <summary>The heading the operator asked for last, held while free-looking. Controller only, input side.</summary>
         private float _heading;
         private bool _hasHeading;
+        private Vector2 _inputMove;
+        private float _inputLift;
+        private bool _inputBoost;
+        private float _inputHeading;
+        private bool _inputHasHeading;
         private Quaternion _tilt = Quaternion.identity;
         private float _rotorAngle;
         private Renderer[] _hidden = new Renderer[0];
@@ -141,6 +143,34 @@ namespace TankPrediction
             _hasHeading = false;
         }
 
+        #region Input.
+        /// <summary>
+        /// What the operator asks for: move (x right, y forward, relative to the heading), lift
+        /// (climb 1 to descend -1), boost, and the world yaw in degrees to face. Only the machine that
+        /// controls the drone uses it: the owning client, or the server when nobody owns it; set
+        /// anywhere else it is ignored. It holds until set again.
+        /// </summary>
+        public void SetInput(Vector2 move, float lift, bool boost, float heading)
+        {
+            SetInput(move, lift, boost);
+            if (float.IsNaN(heading) || float.IsInfinity(heading))
+                return;
+            _inputHeading = heading;
+            _inputHasHeading = true;
+        }
+
+        /// <summary>As above, keeping the heading it has.</summary>
+        public void SetInput(Vector2 move, float lift, bool boost)
+        {
+            if (float.IsNaN(move.x) || float.IsNaN(move.y))
+                move = Vector2.zero;
+            _inputMove = Vector2.ClampMagnitude(move, 1f);
+            _inputLift = float.IsNaN(lift) ? 0f : Mathf.Clamp(lift, -1f, 1f);
+            _inputBoost = boost;
+            _inputHasHeading = false;
+        }
+        #endregion
+
         #region Tick loop.
         protected override void TimeManager_OnTick() => RunDrone(BuildInput());
 
@@ -155,32 +185,16 @@ namespace TankPrediction
                 _hasHeading = true;
             }
 
-            Keyboard kb = Keyboard.current;
-            if (kb == null)
-                return new DroneInputData { Heading = _heading };
-
-            // Face where the camera looks, unless free-looking.
-            if (!kb[_freeLookKey].isPressed && _aimCamera != null && _aimCamera.IsActive)
-            {
-                Vector3 look = Vector3.ProjectOnPlane(_aimCamera.transform.forward, Vector3.up);
-                if (look.sqrMagnitude > 1e-4f)
-                    _heading = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg;
-            }
-
-            Vector2 move = ReadMoveKeys(kb);
-
-            float lift = 0f;
-            if (kb.spaceKey.isPressed)
-                lift += 1f;
-            if (kb.leftCtrlKey.isPressed || kb.cKey.isPressed)
-                lift -= 1f;
+            // Turn to the heading asked for; without one, hold the last.
+            if (_inputHasHeading)
+                _heading = _inputHeading;
 
             return new DroneInputData
             {
-                Move = Vector2.ClampMagnitude(move, 1f),
-                Lift = lift,
+                Move = _inputMove,
+                Lift = _inputLift,
                 Heading = _heading,
-                Boost = kb.leftShiftKey.isPressed,
+                Boost = _inputBoost,
             };
         }
 
@@ -197,6 +211,9 @@ namespace TankPrediction
         {
             // Out of input: stop where it is, still facing the same way.
             d = ResolveInput(d, state, ref _lastCreatedInput, new DroneInputData { Heading = _lastCreatedInput.Heading });
+            // The server never trusts a client to ask for more than full.
+            d.Move = Vector2.ClampMagnitude(d.Move, 1f);
+            d.Lift = Mathf.Clamp(d.Lift, -1f, 1f);
             float dt = (float)TimeManager.TickDelta;
             Rigidbody rb = _prb.Rigidbody;
 

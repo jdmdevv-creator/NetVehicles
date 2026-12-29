@@ -14,6 +14,24 @@ PredictedVehicle             <- rigidbody setup, network settings, input fallbac
 └── DronePredictionController        <- arcade flight
 ```
 
+## Input
+
+Controllers don't read the keyboard. Each has its own `SetInput`, and whatever drives the vehicle
+calls it; the input holds until set again:
+
+- ground (tank, wheeled): `SetInput(float throttle, float steer, bool brake)`
+- drone: `SetInput(Vector2 move, float lift, bool boost)`, or with a fourth `float heading`
+  (world yaw, degrees) to turn it; without one it keeps its heading.
+
+Only the machine that controls the vehicle uses it: the owning client, or the server when nobody
+owns it (an AI or server-driven vehicle). Set anywhere else it is ignored. Axes are clamped to
+-1..1, on the server too, so a client can't ask for more than full.
+
+`KeyboardVehicleInput` (on every ground vehicle and drone prefab) is the keyboard source: W/S throttle, A/D steer,
+Space brake or climb, Left Ctrl/C descend, Left Shift boost, heading from the camera (Left Alt to
+free-look). Remove or disable it to drive a vehicle from something else. Aiming (`NetworkAimRotator`),
+target lock and vehicle switching still read the mouse and keys themselves.
+
 Each concrete controller owns its own input and reconcile data and its `[Replicate]` /
 `[Reconcile]` methods: FishNet generates code for those per concrete class, so they can't be shared.
 `DeterministicWheel` is one wheel or road wheel; `TankTrack` draws the track belt (looks only).

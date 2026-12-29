@@ -232,8 +232,7 @@ namespace TankPrediction
         /// </summary>
         private WheeledInputData BuildInput()
         {
-            if (!ReadDriveKeys(out float throttle, out float steer, out bool brake))
-                return default;
+            TryGetInput(out float throttle, out float steer, out bool brake);
             return new WheeledInputData { Throttle = throttle, Steer = steer, Brake = brake };
         }
 
@@ -251,6 +250,9 @@ namespace TankPrediction
             float dt = (float)TimeManager.TickDelta;
 
             d = ResolveInput(d, state, ref _lastCreatedInput);
+            // The server never trusts a client to ask for more than full.
+            d.Throttle = Mathf.Clamp(d.Throttle, -1f, 1f);
+            d.Steer = Mathf.Clamp(d.Steer, -1f, 1f);
 
             UpdateDrive(d, dt);
             SimulateHull(new VehicleControls { Throttle = d.Throttle, Steer = d.Steer, Brake = d.Brake }, dt, state);

@@ -1,7 +1,6 @@
 using FishNet.Object;
 using FishNet.Object.Prediction;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace TankPrediction
 {
@@ -155,6 +154,9 @@ namespace TankPrediction
         private float _deepestPenetration;
         /// <summary>This tick's controls, for add-ons.</summary>
         private VehicleControls _controls;
+        private float _inputThrottle;
+        private float _inputSteer;
+        private bool _inputBrake;
         #endregion
 
         /// <summary>
@@ -398,28 +400,36 @@ namespace TankPrediction
         }
         #endregion
 
-        #region Tick helpers.
+        #region Input.
         /// <summary>
-        /// Reads WASD / arrows / Space. False when this machine does not control the vehicle.
+        /// What the driver asks for: throttle forward (1) to back (-1), steer right (1) to left (-1),
+        /// and the brake, from a keyboard (see <see cref="KeyboardVehicleInput"/>), a gamepad, an AI
+        /// or a server script. Only the machine that controls the vehicle uses it: the owning client, or the server when
+        /// nobody owns it (an AI or server-driven vehicle); set anywhere else it is ignored. It holds
+        /// until set again, and goes to the server and through replays like any predicted input.
         /// </summary>
-        protected bool ReadDriveKeys(out float throttle, out float steer, out bool brake)
+        public void SetInput(float throttle, float steer, bool brake)
         {
-            throttle = 0f;
-            steer = 0f;
-            brake = false;
-
-            // IsController covers both the owning client and a server-owned (AI) vehicle.
-            Keyboard kb = Keyboard.current;
-            if (!IsController || kb == null)
-                return false;
-
-            Vector2 move = ReadMoveKeys(kb);
-            throttle = move.y;
-            steer = move.x;
-            brake = kb.spaceKey.isPressed;
-            return true;
+            _inputThrottle = Clamp(throttle);
+            _inputSteer = Clamp(steer);
+            _inputBrake = brake;
         }
 
+        /// <summary>The input last set, if this machine controls the vehicle; otherwise none.</summary>
+        protected bool TryGetInput(out float throttle, out float steer, out bool brake)
+        {
+            bool control = IsController;
+            throttle = control ? _inputThrottle : 0f;
+            steer = control ? _inputSteer : 0f;
+            brake = control && _inputBrake;
+            return control;
+        }
+
+        /// <summary>-1 to 1, and 0 for NaN.</summary>
+        protected static float Clamp(float axis) => float.IsNaN(axis) ? 0f : Mathf.Clamp(axis, -1f, 1f);
+        #endregion
+
+        #region Tick helpers.
         /// <summary>
         /// Everything after the drive update: wheel forces, hull forces, depenetration, then
         /// flushing the queued forces into the rigidbody.

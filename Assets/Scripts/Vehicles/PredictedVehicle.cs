@@ -3,7 +3,6 @@ using FishNet.Object.Prediction;
 using FishNet.Serializing;
 using FishNet.Utility.Template;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.Serialization;
 
 namespace TankPrediction
@@ -123,23 +122,6 @@ namespace TankPrediction
         {
             for (int i = 0; i < _addOns.Length; i++)
                 _addOns[i].ApplyForces(this, controls, dt);
-        }
-
-        /// <summary>
-        /// WASD or the arrow keys: x is right minus left, y is forward minus back, each -1, 0 or 1.
-        /// </summary>
-        protected static Vector2 ReadMoveKeys(Keyboard kb)
-        {
-            Vector2 move = Vector2.zero;
-            if (kb.wKey.isPressed || kb.upArrowKey.isPressed)
-                move.y += 1f;
-            if (kb.sKey.isPressed || kb.downArrowKey.isPressed)
-                move.y -= 1f;
-            if (kb.dKey.isPressed || kb.rightArrowKey.isPressed)
-                move.x += 1f;
-            if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)
-                move.x -= 1f;
-            return move;
         }
 
         /// <summary>
