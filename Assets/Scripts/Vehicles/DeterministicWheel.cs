@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace TankPrediction
 {
@@ -57,6 +58,24 @@ namespace TankPrediction
         /// on whatever the wheel is resting on.
         /// </summary>
         public Rigidbody Body;
+        /// <summary>
+        /// True when ground came from a tank's sloped track run rather than the wheel itself.
+        /// </summary>
+        public bool TrackRun;
+        /// <summary>
+        /// True when the tyre is pressing on an edge or face it cannot stand on: a kerb beside it,
+        /// a step in front of it too tall to roll onto, a wall. The controller resists the tyre
+        /// moving into it instead of lifting the wheel on top.
+        /// </summary>
+        public bool Face;
+        /// <summary>Direction out of the obstacle, toward the tyre.</summary>
+        public Vector3 FaceNormal;
+        /// <summary>Where on the obstacle the tyre presses.</summary>
+        public Vector3 FacePoint;
+        /// <summary>Rigidbody of the obstacle, or null for static geometry.</summary>
+        public Rigidbody FaceBody;
+        /// <summary>How far the tyre overlaps the obstacle, meters.</summary>
+        public float FaceDepth;
     }
 
     /// <summary>
@@ -115,6 +134,19 @@ namespace TankPrediction
         [SerializeField]
         [Min(0.01f)]
         private float _width = 0.3f;
+        [Tooltip("How rounded the tyre's (or track's) edges are, meters. Ground under the outer edge of the tread is felt through this rounding, so a low lip rolls under the edge smoothly, and anything taller presses on the tyre's side instead of lifting it.")]
+        [SerializeField]
+        [Min(0.01f)]
+        private float _shoulderRadius = 0.06f;
+        [Tooltip("How much a kerb, step or wall ahead of this wheel holds it back, 0 to 1, on top of the vehicle's Obstacle Resistance. On a tank only the front road wheels need it: the track rides over edges as one belt, and the wheels behind follow it up. Edges at the wheel's side still push it sideways either way.")]
+        [SerializeField]
+        [Range(0f, 1f)]
+        [FormerlySerializedAs("_forwardResistance")]
+        private float _resistanceAhead = 1f;
+        [Tooltip("As Resistance Ahead, for a kerb, step or wall behind this wheel, which it meets reversing. On a tank only the rear road wheels need it.")]
+        [SerializeField]
+        [Range(0f, 1f)]
+        private float _resistanceBehind = 1f;
         [Tooltip("Give the wheel a solid body: a cylinder collider that follows the hub, so the wheel's sides and tread are solid to anything they hit (lying on its side, scraping a wall, a kerb side-on). The suspension still carries the vehicle; the body sits just clear of the ground while it does.")]
         [SerializeField]
         private bool _solidBody = true;
@@ -186,6 +218,18 @@ namespace TankPrediction
         /// </summary>
         public bool Steerable => _steerable;
         /// <summary>
+        /// Edges tilted more than this many degrees from the suspension axis resist the tyre rolling into them.
+        /// </summary>
+        public float MaxClimbEdgeAngle => _maxClimbEdgeAngle;
+        /// <summary>
+        /// Share of obstacle resistance this wheel feels from an edge ahead of it, 0 to 1.
+        /// </summary>
+        public float ResistanceAhead => _resistanceAhead;
+        /// <summary>
+        /// Share of obstacle resistance this wheel feels from an edge behind it, 0 to 1.
+        /// </summary>
+        public float ResistanceBehind => _resistanceBehind;
+        /// <summary>
         /// Radius of the road wheel.
         /// </summary>
         public float Radius => _radius;
@@ -197,6 +241,8 @@ namespace TankPrediction
         /// Maximum suspension travel.
         /// </summary>
         public float SuspensionTravel => _suspensionTravel;
+        /// <summary>The wheel mesh this wheel moves and spins, if any.</summary>
+        public Transform Visual => _visual;
         /// <summary>
         /// Spring force at full compression.
         /// </summary>
@@ -233,6 +279,26 @@ namespace TankPrediction
         /// Shared cast buffer. Used and consumed within a single call, so sharing is safe.
         /// </summary>
         private static readonly RaycastHit[] _hitBuffer = new RaycastHit[32];
+        private static readonly RaycastHit[] _shoulderBuffer = new RaycastHit[32];
+        /// <summary>
+        /// Colliders this tick's casts touched, which the tyre may be pressing on. Scratch for
+        /// one CastGround call; nothing carries over between ticks.
+        /// </summary>
+        private readonly Collider[] _faceCandidates = new Collider[8];
+        private int _faceCandidateCount;
+        /// <summary>
+        /// The tyre's shape, a convex cylinder of the full radius and width, used only to measure
+        /// overlap with ComputePenetration, which is given the pose to test at. Not on the vehicle
+        /// (it would join its rigidbody), a trigger on Ignore Raycast, parked far below the world,
+        /// so it never touches anything and no cast sees it.
+        /// </summary>
+        private MeshCollider _probe;
+        /// <summary>
+        /// The latest contact, kept only so the selected-wheel gizmo can show where the wheel is.
+        /// Nothing in the simulation reads it.
+        /// </summary>
+        private WheelContact _gizmoContact;
+        private bool _hasGizmoContact;
         /// <summary>
         /// Solid cylinder that follows the hub. Lives on the rigidbody, not under this transform, so a scaled parent cannot squash it.
         /// </summary>
@@ -264,7 +330,16 @@ namespace TankPrediction
         /// <returns>True if ground was found within suspension travel.</returns>
         public bool CastGround(LayerMask layerMask, float extraLift, out WheelContact contact)
         {
+            bool grounded = CastGroundCore(layerMask, extraLift, out contact);
+            _gizmoContact = contact;
+            _hasGizmoContact = true;
+            return grounded;
+        }
+
+        private bool CastGroundCore(LayerMask layerMask, float extraLift, out WheelContact contact)
+        {
             contact = default;
+            _faceCandidateCount = 0;
 
             Transform t = transform;
             Vector3 anchor = t.position;
@@ -295,7 +370,7 @@ namespace TankPrediction
             float castLength = _useSphereCast ? maxHubDistance : maxHubDistance + _radius;
             // Where the hub would sit on what is directly below, or infinity if that is nothing it can roll on.
             float hubDistance = float.PositiveInfinity;
-            if (CastFiltered(castOrigin, down, castLength, layerMask, out RaycastHit rh))
+            if (CastFiltered(castOrigin, down, castLength, layerMask, startOffset, out RaycastHit rh, out float castHubDistance))
             {
                 /* Defensive: if a sphere cast still manages to start overlapping (very deep
                  * intrusion, a collider that moved into us this tick, or the tank lying on its side)
@@ -319,10 +394,9 @@ namespace TankPrediction
                 }
                 else
                 {
-                    // A ray must travel the extra radius to reach the plane a sphere of the same radius would touch.
-                    distance = _useSphereCast ? rh.distance : (rh.distance - _radius);
+                    // Already converted to hub distance, width included (CastFiltered).
+                    distance = castHubDistance;
                     normal = rh.normal;
-                    distance -= WidthLift(normal, up, t.right);
                     groundAngle = Vector3.Angle(normal, up);
                     facesUs = normal.sqrMagnitude >= 0.0001f && groundAngle <= _maxGroundAngle;
                 }
@@ -348,6 +422,7 @@ namespace TankPrediction
                     contact.Support = SupportAt(groundAngle);
                     contact.Body = rh.rigidbody;
                 }
+
             }
 
             /* The end road wheels sit under the sloped runs of track that lead up to the sprocket
@@ -365,14 +440,14 @@ namespace TankPrediction
                 for (int i = 1; i <= _trackRunSamples; i++)
                 {
                     float along = _trackRunLength * i / _trackRunSamples;
-                    if (!CastFiltered(castOrigin + runDirection * along, down, castLength, layerMask, out RaycastHit runHit))
+                    if (!CastFiltered(castOrigin + runDirection * along, down, castLength, layerMask, float.NaN, out RaycastHit runHit, out float runHubDistance))
                         continue;
                     float runAngle = Vector3.Angle(runHit.normal, up);
                     if (runHit.distance <= 0f || runAngle > _maxGroundAngle)
                         continue;
 
                     // Ground at this point lifts the wheel by its height less the run's height above the ground there.
-                    float distance = (_useSphereCast ? runHit.distance : runHit.distance - _radius) - WidthLift(runHit.normal, up, t.right) + along * slope;
+                    float distance = runHubDistance + along * slope;
                     if (distance >= hubDistance)
                         continue;
 
@@ -380,6 +455,7 @@ namespace TankPrediction
                     contact.Normal = (up - runDirection * slope).normalized;
                     contact.Support = SupportAt(runAngle);
                     contact.Body = runHit.rigidbody;
+                    contact.TrackRun = true;
                 }
             }
 
@@ -409,7 +485,127 @@ namespace TankPrediction
             // Derived from the hub rather than hit.point, which drifts on sphere casts over edges.
             contact.Point = contact.HubPosition + down * _radius;
 
+            ResolveFace(ref contact);
             return true;
+        }
+
+        /// <summary>
+        /// Raises this wheel to hubTravel because the track it runs in is held up by a neighbouring
+        /// wheel: the belt can only bend so far between wheels, so it carries this one with it. A
+        /// wheel that found no ground of its own stands on what its neighbour stands on.
+        /// </summary>
+        public void LiftOnTrack(ref WheelContact contact, float hubTravel, in WheelContact neighbour)
+        {
+            if (!contact.Grounded)
+            {
+                contact.Normal = neighbour.Normal;
+                contact.Support = neighbour.Support;
+                contact.Body = neighbour.Body;
+            }
+
+            Transform t = transform;
+            contact.Grounded = true;
+            contact.TrackRun = true;
+            contact.HubTravel = hubTravel;
+            contact.Penetration = Mathf.Max(0f, -hubTravel);
+            contact.Compression = Mathf.Min(1f - (hubTravel / _suspensionTravel), _maxCompression);
+            contact.HubPosition = t.position - t.up * Mathf.Clamp(hubTravel, 0f, _suspensionTravel);
+            contact.Point = contact.HubPosition - t.up * _radius;
+            _gizmoContact = contact;
+        }
+
+        /// <summary>
+        /// Notes a collider the casts touched, for ResolveFace to check.
+        /// </summary>
+        private void RecordFace(Collider collider)
+        {
+            for (int i = 0; i < _faceCandidateCount; i++)
+            {
+                if (_faceCandidates[i] == collider)
+                    return;
+            }
+            if (_faceCandidateCount < _faceCandidates.Length)
+                _faceCandidates[_faceCandidateCount++] = collider;
+        }
+
+        /// <summary>
+        /// Once the hub has its final position, finds what the tyre is pressing on from the side
+        /// or the front: a kerb beside it, the face of a step, a wall.
+        /// </summary>
+        private void ResolveFace(ref WheelContact contact)
+        {
+            if (_faceCandidateCount == 0)
+                return;
+
+            // Tipped over, the solid body takes over everything the wheel's sides touch.
+            if (Vector3.Angle(transform.up, -Physics.gravity) > _solidBodyTilt)
+                return;
+
+            /* The casts say what is under the tyre, not what is beside it or in front of it: they
+             * sweep down from above, so a kerb against the tyre's side or the face of a step in
+             * front of it is met at the wrong height, if at all. So the tyre itself, a cylinder
+             * at the hub's final position, is checked against everything the casts touched.
+             * Whatever it overlaps and would have to be pushed out of sideways or backwards is
+             * pressing on it. Overlap pushed out straight up is just the ground under it, which
+             * the suspension carries. Read from this tick's pose only, so a replay matches. */
+            if (_probe == null)
+            {
+                GameObject go = new($"{name}Probe") { hideFlags = HideFlags.HideAndDontSave, layer = 2 };
+                go.transform.position = new Vector3(0f, -100000f, 0f);
+                _probe = go.AddComponent<MeshCollider>();
+                _probe.sharedMesh = BuildCylinder(_radius, _width, 24);
+                _probe.convex = true;
+                _probe.isTrigger = true;
+            }
+
+            Vector3 up = transform.up;
+            Vector3 axle = transform.right;
+            Quaternion rotation = transform.rotation;
+            float deepest = 0f;
+            Vector3 deepestDirection = default;
+            Collider deepestCollider = null;
+
+            for (int i = 0; i < _faceCandidateCount; i++)
+            {
+                Collider other = _faceCandidates[i];
+                if (other == null || !other.enabled)
+                    continue;
+                if (!Physics.ComputePenetration(_probe, contact.HubPosition, rotation, other, other.transform.position, other.transform.rotation, out Vector3 direction, out float depth))
+                    continue;
+                if (Vector3.Angle(direction, up) <= _maxClimbEdgeAngle)
+                    continue;
+                // Strictly deepest; no tie-break on instance ids, which differ between machines.
+                if (depth > deepest)
+                {
+                    deepest = depth;
+                    deepestDirection = direction;
+                    deepestCollider = other;
+                }
+            }
+
+            if (deepestCollider == null)
+                return;
+
+            // Where the tyre's surface meets it: the tyre's furthest point against the push, less the overlap.
+            float alongAxle = Mathf.Abs(Vector3.Dot(deepestDirection, axle));
+            float reach = _radius * Mathf.Sqrt(Mathf.Max(0f, 1f - alongAxle * alongAxle)) + 0.5f * _width * alongAxle;
+
+            contact.Face = true;
+            contact.FaceNormal = deepestDirection;
+            contact.FacePoint = contact.HubPosition - deepestDirection * (reach - deepest);
+            contact.FaceBody = deepestCollider.attachedRigidbody;
+            contact.FaceDepth = deepest;
+        }
+
+        private void OnDestroy()
+        {
+            if (_probe != null)
+            {
+                if (Application.isPlaying)
+                    Destroy(_probe.gameObject);
+                else
+                    DestroyImmediate(_probe.gameObject);
+            }
         }
 
         /// <summary>
@@ -539,9 +735,14 @@ namespace TankPrediction
         public void SetIgnoredBody(Rigidbody rb) => _ignoredBody = rb;
 
         /// <summary>
-        /// Casts and returns the nearest hit that is not part of the tank itself.
+        /// Casts and returns the nearest hit the tyre could stand on that is not part of the
+        /// vehicle itself, as the distance the hub would travel to rest on it. Every collider
+        /// touched is passed to RecordFace for ResolveFace to check. climbLimit is the hub distance of full
+        /// compression: a steep edge nearer than that is a face the wheel is running into, not
+        /// ground it can roll onto. NaN for casts that only look for ground (no faces recorded).
         /// </summary>
-        private bool CastFiltered(Vector3 origin, Vector3 direction, float distance, LayerMask layerMask, out RaycastHit best)
+        private bool CastFiltered(Vector3 origin, Vector3 direction, float distance, LayerMask layerMask, float climbLimit,
+            out RaycastHit best, out float hubDistance)
         {
             /* The cast starts above the anchor, which is usually inside the hull. A single-hit
              * cast would return the hull itself whenever the ground mask includes the tank's
@@ -552,8 +753,14 @@ namespace TankPrediction
                 : Physics.RaycastNonAlloc(origin, direction, _hitBuffer, distance, layerMask, QueryTriggerInteraction.Ignore);
 
             best = default;
-            float bestDistance = float.MaxValue;
+            hubDistance = float.MaxValue;
             bool found = false;
+
+            Vector3 up = -direction;
+            Vector3 axle = transform.right;
+            float halfWidth = 0.5f * _width;
+            float shoulder = Mathf.Min(_shoulderRadius, halfWidth, _radius);
+            bool recordFaces = !float.IsNaN(climbLimit);
 
             for (int i = 0; i < count; i++)
             {
@@ -562,17 +769,99 @@ namespace TankPrediction
                 if (_ignoredBody != null && h.rigidbody == _ignoredBody)
                     continue;
 
+                // Anything the tyre's sweep touched may be pressing on its side or front.
+                if (recordFaces)
+                    RecordFace(h.collider);
+
+                float candidate;
+                if (!_useSphereCast)
+                {
+                    // A ray must travel the extra radius to reach the plane a sphere of the same radius would touch.
+                    candidate = h.distance - _radius - WidthLift(h.normal, up, axle);
+                }
+                else if (h.distance <= 0f)
+                {
+                    // Started overlapping: no usable point or normal. CastGround treats it as maximum intrusion.
+                    candidate = 0f;
+                }
+                else
+                {
+                    /* The sphere is as wide as the wheel is tall, but the tyre is only Width wide, so
+                     * the sphere also touches things off to the side of the tread that the tyre
+                     * would pass beside: a kerb along the wheel, the edge of a ramp it is half on, a
+                     * crate brushing its flank. Where the sphere touched is measured along the axle;
+                     * inside the tread it stands, and the tyre's round profile still rolls it onto
+                     * edges. Outside, the same collider is felt through the rounded edge of the
+                     * tread instead: a small sphere of Shoulder Radius at the tyre's near edge,
+                     * swept down with it. A low lip then rolls under the edge as the tyre moves
+                     * onto it, and anything taller meets the rounding side-on, too steep to stand
+                     * on, which makes it a face pressing on the tyre's side. If the edge misses
+                     * it altogether, the tyre passes beside it. */
+                    Vector3 centre = origin + direction * h.distance;
+                    float lateral = Vector3.Dot(h.point - centre, axle);
+                    // The outer Shoulder Radius of the tread is the rounding, not flat tread.
+                    if (Mathf.Abs(lateral) <= halfWidth - shoulder + 0.001f)
+                    {
+                        candidate = h.distance - WidthLift(h.normal, up, axle);
+                    }
+                    else
+                    {
+                        Vector3 offset = axle * (Mathf.Sign(lateral) * (halfWidth - shoulder)) + direction * (_radius - shoulder);
+                        if (!SweepShoulder(origin + offset, shoulder, direction, distance, layerMask, h.collider, out RaycastHit edgeHit))
+                            continue;
+                        h = edgeHit;
+                        // The shoulder moves with the hub, so its sweep distance is the hub's.
+                        candidate = edgeHit.distance;
+                    }
+                }
+
+                /* Too steep to stand on: a wall, the face of a step, a kerb meeting the tyre's
+                 * side. Not ground, so it cannot hide the ground further down. Whether it presses on
+                 * the tyre is ResolveFace's question, from the tyre's real shape. */
+                /* Likewise an edge steeper than Max Climb Edge Angle that would put the hub above full
+                 * compression: a sphere swept down from above lands on the top corner of a step as
+                 * soon as the tyre's front comes within one radius of it, even when the step is far
+                 * taller than the tyre could roll onto. Skipping it here, rather than after picking
+                 * the nearest hit, keeps the ground the tyre is actually standing on. */
+                float angle = Vector3.Angle(h.normal, up);
+                bool runningInto = recordFaces && candidate < climbLimit && angle > _maxClimbEdgeAngle;
+                if (h.distance > 0f && (angle > _maxGroundAngle || runningInto))
+                    continue;
+
                 /* Strictly nearest, with no tie-break on instance id. Instance ids differ
                  * between server and client, so using one to break ties would be a genuine
                  * source of desync. */
-                if (h.distance < bestDistance)
+                if (candidate < hubDistance)
                 {
-                    bestDistance = h.distance;
+                    hubDistance = candidate;
                     best = h;
                     found = true;
                 }
             }
 
+            return found;
+        }
+
+        /// <summary>
+        /// Sweeps the rounded edge of the tread down against one collider.
+        /// </summary>
+        private static bool SweepShoulder(Vector3 origin, float radius, Vector3 direction, float distance, LayerMask layerMask, Collider target, out RaycastHit hit)
+        {
+            hit = default;
+            int count = Physics.SphereCastNonAlloc(origin, radius, direction, _shoulderBuffer, distance, layerMask, QueryTriggerInteraction.Ignore);
+            bool found = false;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit h = _shoulderBuffer[i];
+                // Started overlapping: no usable point or normal.
+                if (h.collider != target || h.distance <= 0f)
+                    continue;
+                if (!found || h.distance < hit.distance)
+                {
+                    hit = h;
+                    found = true;
+                }
+            }
             return found;
         }
 
@@ -590,6 +879,7 @@ namespace TankPrediction
             contact.Normal = up;
             contact.HubPosition = anchor + down * _suspensionTravel;
             contact.Point = contact.HubPosition + down * _radius;
+            ResolveFace(ref contact);
             return false;
         }
 
@@ -665,27 +955,132 @@ namespace TankPrediction
         private void OnDrawGizmosSelected()
         {
             Transform t = transform;
-            Vector3 origin = t.position;
-            Vector3 down = -t.up;
-            Vector3 extended = origin + down * _suspensionTravel;
+            Vector3 up = t.up;
+            Vector3 top = t.position;
+            Vector3 bottom = top - up * _suspensionTravel;
 
-            // Travel range.
-            Gizmos.color = Color.yellow;
-            Gizmos.DrawLine(origin, extended);
+            // Range of motion: the travel line with a cap at each end.
+            Gizmos.color = new Color(0.85f, 0.85f, 0.85f, 0.6f);
+            Gizmos.DrawLine(top, bottom);
+            Vector3 cap = t.forward * 0.06f;
+            Gizmos.DrawLine(top - cap, top + cap);
+            Gizmos.DrawLine(bottom - cap, bottom + cap);
 
-            // Hub at full compression.
-            Gizmos.color = new Color(1f, 0.4f, 0.1f, 1f);
-            Gizmos.DrawWireSphere(origin, _radius);
+            /* Where the wheel is: the simulation's latest contact while playing. In the editor the
+             * wheel is cast against the scene as it stands, so the tyre sits on whatever is under
+             * it (unloaded, so a little lower than it will ride). Either way it is placed by travel
+             * against the current pose, so it moves along the travel line with the vehicle. */
+            WheelContact c;
+            if (Application.isPlaying)
+            {
+                if (!_hasGizmoContact)
+                    return;
+                c = _gizmoContact;
+            }
+            else
+            {
+                Rigidbody ignored = _ignoredBody;
+                _ignoredBody = GetComponentInParent<Rigidbody>();
+                CastGroundCore(~0, 0f, out c);
+                _ignoredBody = ignored;
+            }
+            float travel = Mathf.Clamp(c.HubTravel, 0f, _suspensionTravel);
+            Vector3 hub = top - up * travel;
 
-            // Hub at full extension.
-            Gizmos.color = Color.green;
-            Gizmos.DrawWireSphere(extended, _radius);
+            {
+                float compressed = Mathf.Clamp01(c.Compression);
+                Color state = !c.Grounded ? new Color(0.6f, 0.6f, 0.6f)
+                    : c.Compression > 1f ? Color.red
+                    : Color.Lerp(Color.green, new Color(1f, 0.8f, 0f), compressed);
 
-            // Width of the solid wheel at full extension.
-            Gizmos.color = Color.cyan;
-            Vector3 halfWidth = t.right * (_width * 0.5f);
-            Gizmos.DrawLine(extended - halfWidth + down * _radius, extended + halfWidth + down * _radius);
-            Gizmos.DrawLine(extended - halfWidth - down * _radius, extended + halfWidth - down * _radius);
+                Gizmos.color = state;
+                DrawWireCylinder(hub, _radius, _width);
+                // Hub marker on the travel line.
+                Vector3 axle = t.right * 0.08f;
+                Gizmos.DrawLine(hub - axle, hub + axle);
+                Gizmos.DrawLine(hub - cap, hub + cap);
+
+                if (c.Grounded)
+                {
+                    // Contact patch and the ground normal there.
+                    Vector3 patch = hub - up * _radius;
+                    Gizmos.DrawLine(patch - axle * 0.5f, patch + axle * 0.5f);
+                    Gizmos.DrawLine(patch - cap, patch + cap);
+                    Gizmos.DrawLine(patch, patch + c.Normal * 0.25f);
+                }
+
+#if UNITY_EDITOR
+                string text = c.Grounded
+                    ? $"{travel:0.00} / {_suspensionTravel:0.00} m  {compressed * 100f:0}%" + (c.Compression > 1f ? "  BUMP STOP" : "")
+                    : "airborne";
+                if (c.Face)
+                    text += "  edge";
+                UnityEditor.Handles.color = state;
+                UnityEditor.Handles.Label(hub + t.right * (_width * 0.5f + 0.05f), text);
+#endif
+            }
+
+            // Soft obstacle resistance, on the face of the tyre that meets edges, at its current position.
+            DrawResistanceGizmo(hub, t.forward, _resistanceAhead, new Color(1f, 0.3f, 0.25f), "ahead");
+            DrawResistanceGizmo(hub, -t.forward, _resistanceBehind, new Color(0.35f, 0.6f, 1f), "behind");
+        }
+
+        /// <summary>
+        /// A wireframe cylinder around the wheel's axle (its right axis): both rims and the lines joining them.
+        /// </summary>
+        private void DrawWireCylinder(Vector3 centre, float radius, float width)
+        {
+            const int sides = 24;
+            Transform t = transform;
+            Vector3 half = t.right * (width * 0.5f);
+            Vector3 previous = default;
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / sides;
+                Vector3 rim = (t.up * Mathf.Cos(a) + t.forward * Mathf.Sin(a)) * radius;
+                if (i > 0)
+                {
+                    Gizmos.DrawLine(centre - half + previous, centre - half + rim);
+                    Gizmos.DrawLine(centre + half + previous, centre + half + rim);
+                }
+                // Every sixth segment, a line across the tread.
+                if (i % 6 == 0 && i < sides)
+                    Gizmos.DrawLine(centre - half + rim, centre + half + rim);
+                previous = rim;
+            }
+        }
+
+        /// <summary>
+        /// Draws how much an edge on one side (ahead or behind) of the wheel holds it back.
+        /// Nothing is drawn at 0. The plate's opacity and the arrow's length grow with the value.
+        /// </summary>
+        private void DrawResistanceGizmo(Vector3 hub, Vector3 facing, float amount, Color color, string label)
+        {
+            if (amount <= 0f)
+                return;
+
+            Transform t = transform;
+            Vector3 face = hub + facing * _radius;
+            Matrix4x4 previous = Gizmos.matrix;
+            Gizmos.matrix = Matrix4x4.TRS(face, Quaternion.LookRotation(facing, t.up), Vector3.one);
+            Vector3 plate = new(_width, _radius, 0.01f);
+            Gizmos.color = new Color(color.r, color.g, color.b, 0.1f + 0.25f * amount);
+            Gizmos.DrawCube(Vector3.zero, plate);
+            Gizmos.color = color;
+            Gizmos.DrawWireCube(Vector3.zero, plate);
+            Gizmos.matrix = previous;
+
+            // The push the edge gives back, toward the hub.
+            Vector3 tip = face - facing * (0.15f + 0.35f * amount);
+            Gizmos.DrawLine(face, tip);
+            Vector3 side = t.right * 0.06f, back = facing * 0.08f;
+            Gizmos.DrawLine(tip, tip + back + side);
+            Gizmos.DrawLine(tip, tip + back - side);
+
+#if UNITY_EDITOR
+            UnityEditor.Handles.color = color;
+            UnityEditor.Handles.Label(face + t.up * (_radius * 0.55f), $"{label} {amount:0.##}");
+#endif
         }
     }
 }

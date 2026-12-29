@@ -5,14 +5,14 @@ using UnityEngine.InputSystem;
 namespace TankPrediction
 {
     /// <summary>
-    /// Lets the owner swap their tank for another variant: number keys 1 to 9 pick the first to ninth
+    /// Lets the owner swap their tank for another variant: number keys 1 to 9, then 0, minus and equals, pick the first to twelfth
     /// entry of <see cref="_variants"/>. The server spawns the new tank where the old one is,
     /// upright and facing the same way, gives it to the same player and despawns the old one.
     /// Every variant prefab carries this component with the same list, so switching works from any of them.
     /// </summary>
     public class TankSwitcher : NetworkBehaviour
     {
-        [Tooltip("Tank prefabs to switch between, in key order: 1, 2, 3 ... Each needs a NetworkObject and must be in the spawnable prefabs.")]
+        [Tooltip("Tank prefabs to switch between, in key order: 1, 2, 3 ... 9, 0, -, = Each needs a NetworkObject and must be in the spawnable prefabs.")]
         [SerializeField]
         private NetworkObject[] _variants = new NetworkObject[0];
         [Tooltip("Which entry of the list this prefab is, so pressing its own key does nothing.")]
@@ -22,7 +22,7 @@ namespace TankPrediction
         [SerializeField, Min(0f)]
         private float _spawnLift = 1f;
 
-        private static readonly Key[] Keys = { Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.Digit6, Key.Digit7, Key.Digit8, Key.Digit9 };
+        private static readonly Key[] Keys = { Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.Digit6, Key.Digit7, Key.Digit8, Key.Digit9, Key.Digit0, Key.Minus, Key.Equals };
 
         private bool _requested;
 

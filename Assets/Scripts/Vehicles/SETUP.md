@@ -1,6 +1,22 @@
-# Predicted Tank — Setup
+# Predicted Vehicles — Setup
 
 FishNet 4.7.2 (prediction v2), Unity 6000.3, new Input System.
+
+## Scripts
+
+Everything a vehicle needs is in this folder (`Vehicles.asmdef`) and depends on nothing outside it.
+
+```
+PredictedVehicle             <- rigidbody setup, network settings, input fallback, reconcile interval
+├── GroundVehicleController  <- wheels, suspension, anti-roll, kerbs and edges, friction solver
+│   ├── TankPredictionController     <- two tracks, skid steer, drivetrain
+│   └── WheeledPredictionController  <- steering, open differentials
+└── DronePredictionController        <- arcade flight
+```
+
+Each concrete controller owns its own input and reconcile data and its `[Replicate]` /
+`[Reconcile]` methods: FishNet generates code for those per concrete class, so they can't be shared.
+`DeterministicWheel` is one wheel or road wheel; `TankTrack` draws the track belt (looks only).
 
 ## 1. Scene managers (do this first)
 
@@ -42,8 +58,8 @@ Two rules that matter:
   anchor and the wheel visual are two different transforms.
 
 Place each wheel anchor at the hub's **fully compressed** position — the hub hangs down from
-there by up to `Suspension Travel`. Select a wheel to see gizmos: orange = compressed,
-green = extended, yellow line = travel range.
+there by up to `Suspension Travel`. Select a wheel to see its gizmo: a wire cylinder at the
+wheel's current position on its travel line, plus the arrows for its kerb resistance.
 
 ## 4. NetworkObject settings
 
@@ -172,7 +188,7 @@ Non-obvious: raising the tick rate multiplies this cost twice over — more tick
 
 ## Reaction forces
 
-`Apply Reaction Forces` (Traction section) makes wheels push back on non-kinematic rigidbodies
+`Apply Reaction Forces` (Ground Contact section) makes wheels push back on non-kinematic rigidbodies
 they rest on, so the tank sinks a raft or shoves debris instead of standing on it weightlessly.
 
 These are deliberately applied **only outside a replay**. The bodies being pushed aren't part of
@@ -184,6 +200,39 @@ Caveat: pushing another *predicted* object goes straight to its Rigidbody rather
 its own `PredictionRigidbody`, so that object's reconcile is what makes it converge. Fine for
 props; if you need tank-on-tank pushing to feel exact, route it through the other object's
 `PredictionRigidbody` instead.
+
+## Kerbs, steps and walls
+
+A wheel meeting an edge is held back rather than popping up on top of it the moment its cast
+reaches it:
+
+- `Obstacle Resistance` (controller, 0.2) is how hard an edge holds a tyre back. 1 is a rigid
+  edge; lower lets the tyre push in and ride up more softly.
+- `Edge Climb Grip` (controller) is the grip a turning wheel has against the edge it's pressed
+  into, so a driven wheel claws its way up. `Edge Grip Multiplier` is the grip on a corner too
+  steep to roll onto.
+- `Resistance Ahead` / `Resistance Behind` (per wheel, 0 to 1) scale that for edges in front of
+  and behind the wheel. On a tank only the front road wheel needs Ahead and the rear one Behind:
+  the track rides over edges as one belt and the other wheels follow it up. Edges at a wheel's
+  side push it sideways either way.
+
+## Tracks
+
+- `Track Flex Angle` (tank controller, 15°) is how far the track may bend between neighbouring
+  road wheels. A wheel riding up on a rock lifts the wheels either side of it, so the load
+  spreads along the track. 0 lets every wheel move on its own.
+- `Visual Slip Deadzone` (tank controller, looks only) keeps a grounded belt still on the ground:
+  the links run at the hull's ground speed, and slip shows only past this many m/s.
+
+`TankTrack` draws the belt and never touches the simulation:
+
+- **Obstacle Wrap**: with `Wrap Obstacles` on, the lower run wraps over rocks and edges under it
+  instead of passing through them.
+- **Tension**: the belt is a fixed length, sized at ride height. When the wheels compress it
+  slackens and the top run droops; when they hang or the belt wraps an obstacle it tightens.
+  `Top Run Sag` is the droop at rest, `Max Top Run Sag` the most it may droop, and
+  `Stretch Allowance` how much it may stretch over an obstacle before the wrap eases flatter.
+  The droop falls and lifts as if under gravity (`Sag Gravity`), at up to `Sag Speed`.
 
 ## Advanced drivetrain
 
@@ -243,7 +292,8 @@ rigidbody is reconciled) and looks through the same `AimCamera`:
   drone's own model is hidden (its shadow stays).
 - The gimbal is a `NetworkAimRotator`, so other players see where the operator is looking. Q locks on as usual.
 
-Speeds, acceleration and turn rate are on the controller. Switching from the drone to a ground vehicle puts the
+Speeds, acceleration and turn rate are on the controller. Its Network settings (including
+`Server Reconcile Interval`) are the same as the ground vehicles'. Switching from the drone to a ground vehicle puts the
 new vehicle on the ground under it.
 
 ## Race track
@@ -281,10 +331,10 @@ runs in post-tick.
 ## Determinism rules if you extend this
 
 - Use `(float)TimeManager.TickDelta`, never `Time.deltaTime`, in anything reachable from
-  `RunTank`.
+  a `[Replicate]` method (`RunTank`, `RunVehicle`, `RunDrone`).
 - No `Random`, `Time.time`, or frame-rate-dependent values in the tick path.
 - Any new field that persists across ticks and affects the simulation **must** be added to
-  `TankReconcileData`. If you skip this it will look fine in a local host test and drift only
+  that vehicle's reconcile data (`TankReconcileData`, `WheeledReconcileData`, `DroneReconcileData`). If you skip this it will look fine in a local host test and drift only
   under real latency.
 - Visual-only state (spin angle, smoothed suspension) stays out of reconcile — it lives in the
   `Visuals` region and never writes back to simulation fields.

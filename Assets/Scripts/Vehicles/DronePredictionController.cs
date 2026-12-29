@@ -1,9 +1,7 @@
 using Aiming;
 using FishNet.Object;
 using FishNet.Object.Prediction;
-using FishNet.Serializing;
 using FishNet.Transporting;
-using FishNet.Utility.Template;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -26,7 +24,7 @@ namespace TankPrediction
     /// operator is looking. F5 (the AimCamera view key) swaps between first and third person.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
-    public class DronePredictionController : TickNetworkBehaviour
+    public class DronePredictionController : PredictedVehicle
     {
         #region Types.
         public struct DroneInputData : IReplicateData
@@ -101,22 +99,12 @@ namespace TankPrediction
         [SerializeField, Min(0f)] private float _rotorSpin = 18f;
         [Tooltip("Hidden from the operator in first person, where the camera sits inside them (their shadow stays).")]
         [SerializeField] private Transform _hideInFirstPerson;
-
-        [Header("Network")]
-        [Tooltip("How many ticks to keep reusing the last known input when prediction runs past received data.")]
-        [SerializeField] private byte _maxExtrapolationTicks = 8;
-        [Tooltip("Send hull rotation at full precision. Costs 12 bytes a reconcile, removes rotational jitter.")]
-        [SerializeField] private bool _highPrecisionRotation = true;
-        [Tooltip("Fastest Unity may push the hull out of the ground or a wall, meters/second.")]
-        [SerializeField, Min(0.1f)] private float _maxDepenetrationSpeed = 3f;
         #endregion
 
         /// <summary>Speed the sticks currently ask for, as a fraction of top speed (0 to about 1.8 with boost). Looks only.</summary>
         public float Effort { get; private set; }
 
-        private readonly PredictionRigidbody _prb = new();
         private DroneInputData _lastCreatedInput;
-        private uint _extrapolatedTicks;
         /// <summary>The heading the operator asked for last, held while free-looking. Controller only, input side.</summary>
         private float _heading;
         private bool _hasHeading;
@@ -125,17 +113,20 @@ namespace TankPrediction
         private Renderer[] _hidden = new Renderer[0];
         private bool _isHidden;
 
-        private void Awake()
+        protected override void Reset()
         {
-            Rigidbody rb = GetComponent<Rigidbody>();
-            // FishNet's smoother moves the graphical object; Unity's own interpolation would fight it.
-            rb.interpolation = RigidbodyInterpolation.None;
+            base.Reset();
+            _maxDepenetrationSpeed = 3f;
+        }
+
+        protected override void Awake()
+        {
+            base.Awake();
+            Rigidbody rb = _prb.Rigidbody;
             // It flies by holding a velocity, so gravity would only be something to cancel.
             rb.useGravity = false;
             // It stays level: the lean is drawn on the frame, not simulated.
             rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
-            rb.maxDepenetrationVelocity = _maxDepenetrationSpeed;
-            _prb.Initialize(rb, _highPrecisionRotation ? AutoPackType.Unpacked : AutoPackType.Packed);
 
             // Find the camera now, while it's still inside the prefab (it detaches once it becomes active).
             if (_aimCamera == null)
@@ -146,14 +137,12 @@ namespace TankPrediction
 
         public override void OnStartNetwork()
         {
-            SetTickCallbacks(TickCallback.Tick | TickCallback.PostTick | TickCallback.LateUpdate);
+            base.OnStartNetwork();
             _hasHeading = false;
         }
 
         #region Tick loop.
         protected override void TimeManager_OnTick() => RunDrone(BuildInput());
-
-        protected override void TimeManager_OnPostTick() => CreateReconcile();
 
         private DroneInputData BuildInput()
         {
@@ -178,15 +167,7 @@ namespace TankPrediction
                     _heading = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg;
             }
 
-            Vector2 move = Vector2.zero;
-            if (kb.wKey.isPressed || kb.upArrowKey.isPressed)
-                move.y += 1f;
-            if (kb.sKey.isPressed || kb.downArrowKey.isPressed)
-                move.y -= 1f;
-            if (kb.dKey.isPressed || kb.rightArrowKey.isPressed)
-                move.x += 1f;
-            if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)
-                move.x -= 1f;
+            Vector2 move = ReadMoveKeys(kb);
 
             float lift = 0f;
             if (kb.spaceKey.isPressed)
@@ -203,12 +184,19 @@ namespace TankPrediction
             };
         }
 
-        public override void CreateReconcile() => ReconcileDrone(new DroneReconcileData(_prb));
+        public override void CreateReconcile()
+        {
+            if (SkipServerReconcile())
+                return;
+
+            ReconcileDrone(new DroneReconcileData(_prb));
+        }
 
         [Replicate]
         private void RunDrone(DroneInputData d, ReplicateState state = ReplicateState.Invalid, Channel channel = Channel.Unreliable)
         {
-            d = ResolveInput(d, state);
+            // Out of input: stop where it is, still facing the same way.
+            d = ResolveInput(d, state, ref _lastCreatedInput, new DroneInputData { Heading = _lastCreatedInput.Heading });
             float dt = (float)TimeManager.TickDelta;
             Rigidbody rb = _prb.Rigidbody;
 
@@ -235,28 +223,13 @@ namespace TankPrediction
                 yawRate = yawError / dt;
             _prb.AngularVelocity(new Vector3(0f, yawRate * Mathf.Deg2Rad, 0f));
 
+            ApplyAddOnForces(new VehicleControls { Throttle = d.Move.y, Steer = d.Move.x }, dt);
             _prb.Simulate();
         }
 
         [Reconcile]
         private void ReconcileDrone(DroneReconcileData rd, Channel channel = Channel.Unreliable) => _prb.Reconcile(rd.Hull);
 
-        /// <summary>Holds the last known input for a few ticks when running ahead of received data, then lets go (it hovers).</summary>
-        private DroneInputData ResolveInput(DroneInputData d, ReplicateState state)
-        {
-            if (state.ContainsCreated())
-            {
-                _lastCreatedInput = d;
-                _extrapolatedTicks = 0;
-                return d;
-            }
-
-            _extrapolatedTicks++;
-            if (_extrapolatedTicks <= _maxExtrapolationTicks)
-                return _lastCreatedInput;
-            // Out of input: stop where it is, still facing the same way.
-            return new DroneInputData { Heading = _lastCreatedInput.Heading };
-        }
         #endregion
 
         /// <summary>
