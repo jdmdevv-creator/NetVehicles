@@ -70,6 +70,10 @@ namespace TankPrediction
         /// <summary>Share of suspension travel used at rest.</summary>
         public float TargetRestCompression => _targetRestCompression;
         public int WheelCount => _wheels.Length;
+        /// <summary>A wheel slot (may be null).</summary>
+        public DeterministicWheel GetWheel(int index) => _wheels[index];
+        /// <summary>The wheel's ground contact from the last tick, for tools and debugging. Read-only.</summary>
+        public WheelContact GetContact(int index) => _contacts != null && index < _contacts.Length ? _contacts[index] : default;
         protected override float ExtraGravity => _extraGravity;
 
         // Per-wheel state, rebuilt every tick (never reconciled).

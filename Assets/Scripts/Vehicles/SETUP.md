@@ -105,6 +105,34 @@ wheel's current position on its travel line, plus the arrows for its kerb resist
 
 ## 6. Tuning
 
+### Vehicle Tuner (start here for a new vehicle)
+
+**Tools > Vehicles > Vehicle Tuner** sets the values that depend on a vehicle's size and
+layout, so a tank or wheeled vehicle you built yourself drives like the ones in this project.
+
+1. Select the vehicle (a prefab or a scene object). The window shows what it measured: mass,
+   wheels per side, track width and length, plus warnings such as a wheel with no Side set or
+   one rotated away from the hull's forward.
+2. Press **Tune (test drive)**. It works out values from the reference vehicles (Tank.prefab
+   and Wheeled_4x4.prefab), scaled to this vehicle. Then it drives a hidden copy: settle,
+   accelerate, turn or pivot, fast turn and brake. It adjusts anything that fails, up to 5
+   rounds. Your vehicle isn't changed yet.
+3. Read the proposed values, with the reason for each, and the before → tuned test drive. Press
+   **Apply** to write them in one undoable step.
+
+It sets:
+- inertia (it turns off Automatic Tensor; Unity's automatic value comes from the colliders and
+  is the usual cause of a vehicle that slides like it's on ice, or is slow to start a pivot and
+  then spins too fast);
+- centre of mass height, drive force per wheel, anti-roll and damping ratio;
+- pivot speed and grips, for tanks;
+- per-wheel step resistance and track runs.
+
+It never changes mass, speeds, acceleration, steering, drift feel, friction or rest
+compression. Those are your vehicle's character, not its size.
+
+### By hand
+
 `Auto Calibrate Suspension` is on by default and derives every wheel's spring and damper from
 hull mass on start, so `Spring Strength` and `Damper Strength` in the inspector are ignored
 unless you turn it off. Tune with these instead:

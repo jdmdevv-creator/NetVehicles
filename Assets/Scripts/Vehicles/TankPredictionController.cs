@@ -212,10 +212,20 @@ namespace TankPrediction
         }
 
         [Replicate]
-        private void RunTank(TankInputData d, ReplicateState state = ReplicateState.Invalid, Channel channel = Channel.Unreliable)
-        {
-            float dt = (float)TimeManager.TickDelta;
+        private void RunTank(TankInputData d, ReplicateState state = ReplicateState.Invalid, Channel channel = Channel.Unreliable) => Step(d, TickDelta, state);
 
+        /// <summary>
+        /// One tick without the network, for editor tools (see <see cref="PredictedVehicle.PrepareOffline"/>).
+        /// Queues and applies this tick's forces; the caller then steps the vehicle's physics scene.
+        /// </summary>
+        public void StepOffline(float throttle, float steer, bool brake, float dt)
+        {
+            BeginOfflineStep(dt);
+            Step(new TankInputData { Throttle = throttle, Steer = steer, Brake = brake }, dt, OfflineState);
+        }
+
+        private void Step(TankInputData d, float dt, ReplicateState state)
+        {
             d = ResolveInput(d, state, ref _lastCreatedInput);
             d.Throttle = Axis(d.Throttle);
             d.Steer = Axis(d.Steer);

@@ -95,7 +95,27 @@ namespace TankPrediction
             return frame * Vector3.Scale(rb.inertiaTensor, Quaternion.Inverse(frame) * angularAcceleration);
         }
 
-        private float TickDelta => (float)TimeManager.TickDelta;
+        /// <summary>Length of the tick being simulated, seconds: the network tick, or the step a tool drives offline.</summary>
+        protected float TickDelta => _offlineTickDelta > 0f ? _offlineTickDelta : (float)TimeManager.TickDelta;
+
+        private float _offlineTickDelta;
+        private bool _setUp;
+
+        /// <summary>Input state for a tick a tool drives offline: ticked and created, never a replay.</summary>
+        protected const ReplicateState OfflineState = ReplicateState.Ticked | ReplicateState.Created;
+
+        /// <summary>
+        /// For editor tools that drive a copy of the vehicle without the network (the Vehicle Tuner's test
+        /// drive): runs the set-up Awake would, once. Does nothing if Awake already ran.
+        /// </summary>
+        public void PrepareOffline()
+        {
+            if (!_setUp)
+                Awake();
+        }
+
+        /// <summary>Sets the tick length for an offline step. Call before simulating one.</summary>
+        protected void BeginOfflineStep(float dt) => _offlineTickDelta = dt;
 
         /// <summary>Drops everything queued this tick.</summary>
         public void ClearPendingForces()
@@ -126,6 +146,7 @@ namespace TankPrediction
 
         protected virtual void Awake()
         {
+            _setUp = true;
             Rigidbody rb = GetComponent<Rigidbody>();
 
             // Gravity goes through AddGravity, so the pending force is everything the hull feels.

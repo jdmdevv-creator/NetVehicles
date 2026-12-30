@@ -490,9 +490,11 @@ namespace TankPrediction
             out RaycastHit best, out float hubDistance)
         {
             // Filter by rigidbody so the wheel never rides on its own hull, however the layers are set.
+            // The vehicle's own physics scene: the default one in a game, a tool's preview scene offline.
+            PhysicsScene physics = gameObject.scene.GetPhysicsScene();
             int count = _useSphereCast
-                ? Physics.SphereCastNonAlloc(origin, _radius, direction, _hitBuffer, distance, layerMask, QueryTriggerInteraction.Ignore)
-                : Physics.RaycastNonAlloc(origin, direction, _hitBuffer, distance, layerMask, QueryTriggerInteraction.Ignore);
+                ? physics.SphereCast(origin, _radius, direction, _hitBuffer, distance, layerMask, QueryTriggerInteraction.Ignore)
+                : physics.Raycast(origin, direction, _hitBuffer, distance, layerMask, QueryTriggerInteraction.Ignore);
 
             best = default;
             hubDistance = float.MaxValue;
@@ -540,7 +542,7 @@ namespace TankPrediction
                     else
                     {
                         Vector3 offset = axle * (Mathf.Sign(lateral) * (halfWidth - shoulder)) + direction * (_radius - shoulder);
-                        if (!SweepShoulder(origin + offset, shoulder, direction, distance, layerMask, h.collider, out RaycastHit edgeHit))
+                        if (!SweepShoulder(gameObject.scene.GetPhysicsScene(), origin + offset, shoulder, direction, distance, layerMask, h.collider, out RaycastHit edgeHit))
                             continue;
                         h = edgeHit;
                         // The shoulder moves with the hub, so its sweep distance is the hub's.
@@ -567,10 +569,10 @@ namespace TankPrediction
         }
 
         /// <summary>Sweeps the rounded edge of the tread down against one collider.</summary>
-        private static bool SweepShoulder(Vector3 origin, float radius, Vector3 direction, float distance, LayerMask layerMask, Collider target, out RaycastHit hit)
+        private static bool SweepShoulder(PhysicsScene physics, Vector3 origin, float radius, Vector3 direction, float distance, LayerMask layerMask, Collider target, out RaycastHit hit)
         {
             hit = default;
-            int count = Physics.SphereCastNonAlloc(origin, radius, direction, _shoulderBuffer, distance, layerMask, QueryTriggerInteraction.Ignore);
+            int count = physics.SphereCast(origin, radius, direction, _shoulderBuffer, distance, layerMask, QueryTriggerInteraction.Ignore);
             bool found = false;
             for (int i = 0; i < count; i++)
             {
