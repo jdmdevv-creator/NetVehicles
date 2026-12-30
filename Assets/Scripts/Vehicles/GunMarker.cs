@@ -4,12 +4,8 @@ using UnityEngine;
 namespace Aiming
 {
     /// <summary>
-    /// Shows where a <see cref="NetworkAimRotator"/> is actually pointing: a ring on screen where the
-    /// barrel's line hits the world. With a turn speed the ring trails the camera crosshair while the
-    /// turret catches up, and turns green once the gun is on whatever the turret is aiming at
-    /// (the crosshair, or a locked target).
-    ///
-    /// Put it in the player's prefab. It shows only for the owner, on its own overlay Canvas.
+    /// A ring where a <see cref="NetworkAimRotator"/>'s barrel actually points; green once on target.
+    /// Put it in the player prefab: owner only, on its own overlay Canvas.
     /// </summary>
     [DefaultExecutionOrder(1200)] // After NetworkAimRotator (1100) has turned the turret this frame.
     public class GunMarker : MonoBehaviour

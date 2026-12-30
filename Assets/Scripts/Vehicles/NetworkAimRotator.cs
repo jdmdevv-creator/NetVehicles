@@ -8,20 +8,11 @@ using UnityEngine.Serialization;
 namespace Aiming
 {
     /// <summary>
-    /// Turns an object toward an aim point, networked smoothly. Use it for turrets, heads,
-    /// searchlights, gun mounts: anything that should "look where I'm looking".
-    ///
-    /// - Owned objects aim where their <see cref="AimCamera"/> looks (set in the Inspector, or found in the same NetworkObject).
-    /// - Objects with no owner (AI) aim at whatever the server passes to <see cref="SetAimPoint"/>.
-    /// - Everyone else sees the result through an <see cref="AngleSnapshotBuffer"/>, so it stays smooth on bad connections.
-    ///
-    /// The aim is sent as a world direction, not as angles relative to the base. Each client works out
-    /// the turret angles against the base it is showing, so a turret holding its aim stays put while
-    /// the vehicle turns, even though the vehicle and the turret arrive with different delays.
-    ///
-    /// Put it on (or under) a NetworkObject. The yaw pivot turns around its local Y axis; the optional
-    /// pitch pivot, a child of the yaw pivot, tilts around its local X axis. In the rest pose both face
-    /// along their local Z. Several rotators on one object work independently.
+    /// Turns an object (turret, head, searchlight) toward an aim point, networked smoothly. Owned: aims
+    /// where its <see cref="AimCamera"/> looks. Unowned (AI): at <see cref="SetAimPoint"/>. Others play it
+    /// back through an <see cref="AngleSnapshotBuffer"/>. The aim is sent as a world direction, so a turret
+    /// holding its aim stays put while the vehicle turns. Yaw pivot turns about local Y; the optional pitch
+    /// pivot, its child, about local X; both face local Z at rest.
     /// </summary>
     [DefaultExecutionOrder(1100)] // After AimCamera (1000) and after the network smoother.
     public class NetworkAimRotator : TickNetworkBehaviour
@@ -205,7 +196,6 @@ namespace Aiming
         /// <summary>Wraps to -180..180 and applies the yaw limit.</summary>
         private float ClampYaw(float yaw) => Mathf.Clamp(Mathf.DeltaAngle(0f, yaw), -_yawLimit, _yawLimit);
 
-        #region Controller.
         /// <summary>Turns toward a world direction, at most the given degrees on each axis.</summary>
         private void TurnToward(Vector3 dir, float maxYawStep, float maxPitchStep)
         {
@@ -265,9 +255,7 @@ namespace Aiming
             else
                 SendAim(tick, angles.x, angles.y);
         }
-        #endregion
 
-        #region Network.
         [ServerRpc]
         private void SendAim(uint tick, float yaw, float pitch, Channel channel = Channel.Unreliable) => ServerApply(tick, yaw, pitch);
 
@@ -292,6 +280,5 @@ namespace Aiming
             _buffer.SendInterval = (float)TimeManager.TickDelta * _sendIntervalTicks;
             _buffer.Add(TimeManager.TicksToTime(tick), new Vector2(yaw, pitch), Time.unscaledTimeAsDouble);
         }
-        #endregion
     }
 }

@@ -5,16 +5,10 @@ using UnityEngine.InputSystem;
 namespace Aiming
 {
     /// <summary>
-    /// Mouse-look camera for the local player. The <see cref="NetworkAimRotator"/>s in the same prefab
-    /// turn toward <see cref="AimPoint"/>, the spot under the crosshair.
-    ///
-    /// By default the view is held in world space, so turning the vehicle doesn't swing it. Set
-    /// Relative To (the vehicle) to make the view turn with the vehicle instead, like sitting in it,
-    /// either always or only while the right mouse button is held.
-    ///
-    /// Put it on a camera inside the player's prefab. It switches itself on only for the owner and
-    /// detaches from the prefab. Distance 0 gives a first-person view. The view key (F5) swaps to a
-    /// second view, e.g. third person. Escape frees the cursor, clicking locks it again.
+    /// Mouse-look camera for the local player; <see cref="NetworkAimRotator"/>s turn toward <see cref="AimPoint"/>.
+    /// The view is held in world space, or turns with Relative To (always or while right mouse is held).
+    /// Put it on a camera in the player prefab: it turns on for the owner only and detaches. Distance 0 is
+    /// first person; the view key (F5) swaps views; Escape frees the cursor, a click locks it.
     /// </summary>
     [DefaultExecutionOrder(1000)] // Before NetworkAimRotator (1100).
     [RequireComponent(typeof(Camera))]
@@ -67,10 +61,7 @@ namespace Aiming
         private readonly RaycastHit[] _hits = new RaycastHit[16];
         private float _maxYawSpeed, _maxPitchSpeed; // Degrees per second; 0 = no cap.
 
-        /// <summary>
-        /// Swing the view onto a world point and hold it there (mouse look is paused). Pass null to hand
-        /// the view back to the mouse; it carries on from wherever it is. Call before this runs each frame.
-        /// </summary>
+        /// <summary>Swing the view onto a world point and hold it (mouse look paused); null hands it back. Call before this runs each frame.</summary>
         public void SetLookTarget(Vector3? point) => _lookTarget = point;
 
         private void Awake()
@@ -82,11 +73,7 @@ namespace Aiming
             SetActive(false); // Off until we know this is ours.
         }
 
-        /// <summary>
-        /// The slowest yaw and pitch speeds among the rotators that follow this camera. Read while we
-        /// are still inside the prefab, before detaching. A rotator with no camera set finds the one in
-        /// its NetworkObject, which is us, but only in its own Awake: so take an unset one as ours too.
-        /// </summary>
+        /// <summary>Slowest yaw and pitch speeds among the rotators following this camera, read before detaching (an unset one counts as ours).</summary>
         private void FindAimSpeeds()
         {
             _maxYawSpeed = _maxPitchSpeed = 0f;
@@ -199,11 +186,7 @@ namespace Aiming
             _stabilizeWhileRightMouse && _relative && _hasLastView && !_lookTarget.HasValue
             && Mouse.current != null && Mouse.current.rightButton.isPressed;
 
-        /// <summary>
-        /// Turns and pitches the view, relative to the vehicle, so it points where it pointed last frame.
-        /// The vehicle can turn and rock under it; the view only ever uses its own two axes, so it rolls
-        /// with the vehicle like a sight mounted on it rather than breaking free of it.
-        /// </summary>
+        /// <summary>Keeps the view pointing where it did last frame, on its own two axes relative to the vehicle, so it rolls with it.</summary>
         private void HoldDirection()
         {
             Vector3 dir = Quaternion.Inverse(Frame()) * (_lastView * Vector3.forward);

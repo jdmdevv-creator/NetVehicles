@@ -7,33 +7,18 @@ using UnityEngine;
 namespace TankPrediction
 {
     /// <summary>
-    /// Client-side predicted quadcopter, flown through the same <see cref="AimCamera"/> as the
-    /// vehicles. With a KeyboardVehicleInput, the drone turns to face where the camera looks, and WASD flies it relative to
-    /// that heading: W forward, S back, A and D sideways. Space climbs, Left Ctrl or C descends,
-    /// Left Shift is a speed boost, and holding Left Alt keeps the heading still so you can look
-    /// around while it flies on. Let go of everything and it holds its position.
-    ///
-    /// The flight model is arcade: each tick the hull's velocity is steered toward the speed the
-    /// sticks ask for, at a capped acceleration, and its yaw toward the heading. Only the
-    /// rigidbody is reconciled; the camera heading travels in the input, so a replay flies the
-    /// same path. The tilt into a move and the spinning rotors are looks only, worked out at
-    /// frame rate from the hull's velocity.
-    ///
-    /// The camera gimbal is a <see cref="NetworkAimRotator"/>, so everyone sees where the
-    /// operator is looking. F5 (the AimCamera view key) swaps between first and third person.
+    /// Predicted arcade quadcopter: each tick velocity is steered toward what the sticks ask for at
+    /// a capped acceleration, and yaw toward the heading. Only the rigidbody is reconciled; the
+    /// heading travels in the input. Lean and rotor spin are looks, worked out at frame rate.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     public class DronePredictionController : PredictedVehicle
     {
-        #region Types.
         public struct DroneInputData : IReplicateData
         {
-            /// <summary>Sideways (x, right positive) and forward (y) stick, each -1 to 1.</summary>
-            public Vector2 Move;
-            /// <summary>Climb (1) or descend (-1).</summary>
-            public float Lift;
-            /// <summary>World yaw the drone should face, degrees.</summary>
-            public float Heading;
+            public Vector2 Move;   // x right, y forward
+            public float Lift;     // climb 1, descend -1
+            public float Heading;  // world yaw, degrees
             public bool Boost;
 
             private uint _tick;
@@ -59,9 +44,7 @@ namespace TankPrediction
             public uint GetTick() => _tick;
             public void SetTick(uint value) => _tick = value;
         }
-        #endregion
 
-        #region Serialized.
         [Header("Flight")]
         [Tooltip("Top speed across the ground, meters/second.")]
         [SerializeField, Min(0.1f)] private float _maxSpeed = 18f;
@@ -96,20 +79,17 @@ namespace TankPrediction
         [SerializeField, Min(0f)] private float _rotorSpin = 18f;
         [Tooltip("Hidden from the operator in first person, where the camera sits inside them (their shadow stays).")]
         [SerializeField] private Transform _hideInFirstPerson;
-        #endregion
 
         /// <summary>Speed the sticks currently ask for, as a fraction of top speed (0 to about 1.8 with boost). Looks only.</summary>
         public float Effort { get; private set; }
 
         private DroneInputData _lastCreatedInput;
-        /// <summary>The heading the operator asked for last, held while free-looking. Controller only, input side.</summary>
-        private float _heading;
+        private float _heading; // last heading asked for (controller only)
         private bool _hasHeading;
         private Vector2 _inputMove;
         private float _inputLift;
         private bool _inputBoost;
-        private float _inputHeading;
-        private bool _inputHasHeading;
+        private float _inputHeading = float.NaN;
         private Quaternion _tilt = Quaternion.identity;
         private float _rotorAngle;
         private Renderer[] _hidden = new Renderer[0];
@@ -125,12 +105,10 @@ namespace TankPrediction
         {
             base.Awake();
             Rigidbody rb = _prb.Rigidbody;
-            // It flies by holding a velocity, so gravity would only be something to cancel.
-            rb.useGravity = false;
-            // It stays level: the lean is drawn on the frame, not simulated.
+            _useGravity = false; // it holds a velocity
             rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
 
-            // Find the camera now, while it's still inside the prefab (it detaches once it becomes active).
+            // Found now, while still inside the prefab (it detaches once active).
             if (_aimCamera == null)
                 _aimCamera = GetComponentInChildren<AimCamera>(true);
             if (_hideInFirstPerson != null)
@@ -143,35 +121,19 @@ namespace TankPrediction
             _hasHeading = false;
         }
 
-        #region Input.
         /// <summary>
-        /// What the operator asks for: move (x right, y forward, relative to the heading), lift
-        /// (climb 1 to descend -1), boost, and the world yaw in degrees to face. Only the machine that
-        /// controls the drone uses it: the owning client, or the server when nobody owns it; set
-        /// anywhere else it is ignored. It holds until set again.
+        /// Move (x right, y forward, relative to the heading), lift (climb 1, descend -1), boost, and
+        /// the world yaw to face in degrees (leave out to keep it). Used only on the machine that
+        /// controls the drone; holds until set again.
         /// </summary>
-        public void SetInput(Vector2 move, float lift, bool boost, float heading)
+        public void SetInput(Vector2 move, float lift, bool boost, float heading = float.NaN)
         {
-            SetInput(move, lift, boost);
-            if (float.IsNaN(heading) || float.IsInfinity(heading))
-                return;
-            _inputHeading = heading;
-            _inputHasHeading = true;
-        }
-
-        /// <summary>As above, keeping the heading it has.</summary>
-        public void SetInput(Vector2 move, float lift, bool boost)
-        {
-            if (float.IsNaN(move.x) || float.IsNaN(move.y))
-                move = Vector2.zero;
-            _inputMove = Vector2.ClampMagnitude(move, 1f);
-            _inputLift = float.IsNaN(lift) ? 0f : Mathf.Clamp(lift, -1f, 1f);
+            _inputMove = move;
+            _inputLift = lift;
             _inputBoost = boost;
-            _inputHasHeading = false;
+            _inputHeading = heading;
         }
-        #endregion
 
-        #region Tick loop.
         protected override void TimeManager_OnTick() => RunDrone(BuildInput());
 
         private DroneInputData BuildInput()
@@ -185,8 +147,7 @@ namespace TankPrediction
                 _hasHeading = true;
             }
 
-            // Turn to the heading asked for; without one, hold the last.
-            if (_inputHasHeading)
+            if (!float.IsNaN(_inputHeading) && !float.IsInfinity(_inputHeading))
                 _heading = _inputHeading;
 
             return new DroneInputData
@@ -211,9 +172,8 @@ namespace TankPrediction
         {
             // Out of input: stop where it is, still facing the same way.
             d = ResolveInput(d, state, ref _lastCreatedInput, new DroneInputData { Heading = _lastCreatedInput.Heading });
-            // The server never trusts a client to ask for more than full.
-            d.Move = Vector2.ClampMagnitude(d.Move, 1f);
-            d.Lift = Mathf.Clamp(d.Lift, -1f, 1f);
+            d.Move = float.IsNaN(d.Move.x) || float.IsNaN(d.Move.y) ? Vector2.zero : Vector2.ClampMagnitude(d.Move, 1f);
+            d.Lift = Axis(d.Lift);
             float dt = (float)TimeManager.TickDelta;
             Rigidbody rb = _prb.Rigidbody;
 
@@ -230,28 +190,24 @@ namespace TankPrediction
             Vector3 across = new(wanted.x - v.x, 0f, wanted.z - v.z);
             across = Vector3.ClampMagnitude(across, _acceleration * dt);
             float up = Mathf.Clamp(wanted.y - v.y, -_verticalAcceleration * dt, _verticalAcceleration * dt);
-            _prb.AddForce(new Vector3(across.x, up, across.z), ForceMode.VelocityChange);
+            AddPendingForce(new Vector3(across.x, up, across.z), ForceMode.VelocityChange);
 
             // Turn toward the heading, easing in over the last few degrees.
             float yawError = Mathf.DeltaAngle(rb.rotation.eulerAngles.y, d.Heading);
             float yawRate = Mathf.Clamp(yawError * _yawResponse, -_maxYawRate, _maxYawRate);
-            // Never overshoot within one tick.
-            if (Mathf.Abs(yawRate * dt) > Mathf.Abs(yawError))
+            if (Mathf.Abs(yawRate * dt) > Mathf.Abs(yawError)) // never overshoot in one tick
                 yawRate = yawError / dt;
             _prb.AngularVelocity(new Vector3(0f, yawRate * Mathf.Deg2Rad, 0f));
 
+            AddGravity();
             ApplyAddOnForces(new VehicleControls { Throttle = d.Move.y, Steer = d.Move.x }, dt);
-            _prb.Simulate();
+            SimulateForces();
         }
 
         [Reconcile]
         private void ReconcileDrone(DroneReconcileData rd, Channel channel = Channel.Unreliable) => _prb.Reconcile(rd.Hull);
 
-        #endregion
-
-        /// <summary>
-        /// Lean and rotor spin, at frame rate, from the hull's velocity. Writes nothing the simulation reads.
-        /// </summary>
+        /// <summary>Lean and rotor spin, at frame rate, from the hull's velocity. Writes nothing the simulation reads.</summary>
         protected override void TimeManager_OnLateUpdate()
         {
             Rigidbody rb = _prb.Rigidbody;

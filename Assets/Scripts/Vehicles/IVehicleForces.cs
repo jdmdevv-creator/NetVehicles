@@ -2,10 +2,7 @@ using UnityEngine;
 
 namespace TankPrediction
 {
-    /// <summary>
-    /// What the driver is asking for this tick, after input fallback: the same on every machine
-    /// and in every replay of the tick.
-    /// </summary>
+    /// <summary>The driver's controls this tick, after input fallback: the same on every machine and replay.</summary>
     public struct VehicleControls
     {
         /// <summary>Forward (1) to back (-1).</summary>
@@ -16,14 +13,9 @@ namespace TankPrediction
     }
 
     /// <summary>
-    /// An add-on that pushes on a <see cref="PredictedVehicle"/>'s hull every simulated tick, such as
-    /// floating it on water. Put a component that implements this on the vehicle's root and the
-    /// vehicle finds it on Awake; nothing in this folder needs to know what it is.
-    ///
-    /// It runs inside the vehicle's replicate, replays included, so it must work out its forces only
-    /// from the hull's state, the controls and the static world, and keep no state of its own between
-    /// ticks. Push only through <see cref="PredictedVehicle.AddHullForce"/> and
-    /// <see cref="PredictedVehicle.AddHullTorque"/>.
+    /// An add-on that pushes a <see cref="PredictedVehicle"/>'s hull every tick (floating, say). Put it on
+    /// the vehicle root. It runs in replays too, so work only from the hull's state, the controls and the
+    /// static world, keep no state between ticks, and push only through the AddPending* calls.
     /// </summary>
     public interface IVehicleForces
     {

@@ -20,8 +20,8 @@ Controllers don't read the keyboard. Each has its own `SetInput`, and whatever d
 calls it; the input holds until set again:
 
 - ground (tank, wheeled): `SetInput(float throttle, float steer, bool brake)`
-- drone: `SetInput(Vector2 move, float lift, bool boost)`, or with a fourth `float heading`
-  (world yaw, degrees) to turn it; without one it keeps its heading.
+- drone: `SetInput(Vector2 move, float lift, bool boost, float heading = NaN)`; heading is world
+  yaw in degrees, and leaving it out keeps the current one.
 
 Only the machine that controls the vehicle uses it: the owning client, or the server when nobody
 owns it (an AI or server-driven vehicle). Set anywhere else it is ignored. Axes are clamped to
@@ -351,6 +351,11 @@ runs in post-tick.
 - Use `(float)TimeManager.TickDelta`, never `Time.deltaTime`, in anything reachable from
   a `[Replicate]` method (`RunTank`, `RunVehicle`, `RunDrone`).
 - No `Random`, `Time.time`, or frame-rate-dependent values in the tick path.
+- Push the hull only through `PredictedVehicle`'s pending forces: `AddPendingForce`,
+  `AddPendingForceAtPosition`, `AddPendingTorque`, and `AddGravity` (the Rigidbody's Use Gravity
+  box decides whether it applies; Unity's own gravity is switched off at Awake). End the replicate
+  with `SimulateForces()`, which applies the sums, clears them and steps the body. `PendingForce`
+  and `PendingTorque` hold what is queued so far, which the ground friction solver reads.
 - Any new field that persists across ticks and affects the simulation **must** be added to
   that vehicle's reconcile data (`TankReconcileData`, `WheeledReconcileData`, `DroneReconcileData`). If you skip this it will look fine in a local host test and drift only
   under real latency.

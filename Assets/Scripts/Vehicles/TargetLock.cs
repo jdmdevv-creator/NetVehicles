@@ -6,12 +6,8 @@ using UnityEngine.InputSystem;
 namespace Targeting
 {
     /// <summary>
-    /// Hold a key to lock onto the visible <see cref="TargetMarker"/> nearest the crosshair. While held,
-    /// the camera swings onto the target and follows it, and the <see cref="NetworkAimRotator"/> tracks it
-    /// at its normal turn speed. Releasing the key, or losing sight of the target for a moment, drops the
-    /// lock and hands the view back to the mouse.
-    ///
-    /// Put it in the player's prefab. Works only for the owner; the turret's movement is networked as usual.
+    /// Hold a key to lock onto the visible <see cref="TargetMarker"/> nearest the crosshair: the camera and
+    /// turret follow it until released or it's out of sight a moment. Put it in the player prefab (owner only).
     /// </summary>
     [DefaultExecutionOrder(990)] // Before AimCamera (1000) and NetworkAimRotator (1100), so both follow the target this frame.
     public class TargetLock : MonoBehaviour

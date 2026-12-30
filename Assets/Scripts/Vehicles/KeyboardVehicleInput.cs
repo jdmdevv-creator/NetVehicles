@@ -5,21 +5,15 @@ using UnityEngine.InputSystem;
 namespace TankPrediction
 {
     /// <summary>
-    /// Drives the ground vehicle or drone on this object from the keyboard, on the machine that
-    /// controls it: W/S throttle, A/D steer, Space brake (or climb), Left Ctrl or C descend, Left Shift
-    /// boost. The drone turns to where the <see cref="AimCamera"/> looks, unless Left Alt is held.
-    ///
-    /// It is one input source among any: an AI, a gamepad or a server script can call the vehicle's
-    /// own SetInput instead. Disable or remove this to let one of those drive.
+    /// Keyboard driver for the ground vehicle or drone on this object, on the machine that controls
+    /// it. W/S throttle, A/D steer, Space brake or climb, Left Ctrl/C descend, Left Shift boost; the
+    /// drone faces where the camera looks unless Left Alt is held. Remove it to drive another way.
     /// </summary>
     [DefaultExecutionOrder(-100)]
     public class KeyboardVehicleInput : MonoBehaviour
     {
         [Tooltip("Hold to look around without turning a vehicle that follows the camera.")]
         [SerializeField] private Key _freeLookKey = Key.LeftAlt;
-        [Tooltip("Drive only a vehicle this player owns. Off: also an unowned one when this machine is its server, as before.")]
-        [SerializeField] private bool _ownedOnly;
-
         private PredictedVehicle _vehicle;
         private GroundVehicleController _ground;
         private DronePredictionController _drone;
@@ -30,7 +24,7 @@ namespace TankPrediction
             _vehicle = GetComponent<PredictedVehicle>();
             _ground = _vehicle as GroundVehicleController;
             _drone = _vehicle as DronePredictionController;
-            // Find the camera now, while it's still inside the prefab (it detaches once it becomes active).
+            // Found now, while still inside the prefab (it detaches once active).
             _aimCamera = GetComponentInChildren<AimCamera>(true);
         }
 
@@ -44,7 +38,7 @@ namespace TankPrediction
 
         private void Update()
         {
-            if (_vehicle == null || !_vehicle.IsSpawned || !_vehicle.IsController || (_ownedOnly && !_vehicle.IsOwner))
+            if (_vehicle == null || !_vehicle.IsSpawned || !_vehicle.IsController)
                 return;
 
             Keyboard kb = Keyboard.current;
@@ -70,16 +64,14 @@ namespace TankPrediction
                 }
 
                 // Face where the camera looks, unless free-looking.
+                float heading = float.NaN;
                 if (kb != null && !kb[_freeLookKey].isPressed && _aimCamera != null && _aimCamera.IsActive)
                 {
                     Vector3 look = Vector3.ProjectOnPlane(_aimCamera.transform.forward, Vector3.up);
                     if (look.sqrMagnitude > 1e-4f)
-                    {
-                        _drone.SetInput(move, lift, boost, Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg);
-                        return;
-                    }
+                        heading = Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg;
                 }
-                _drone.SetInput(move, lift, boost);
+                _drone.SetInput(move, lift, boost, heading);
             }
         }
 

@@ -4,10 +4,8 @@ using UnityEngine;
 namespace Aiming
 {
     /// <summary>
-    /// Smooth playback of a stream of time-stamped angle pairs received over the network (turret
-    /// yaw/pitch, a radar dish, a hatch). Plays slightly in the past so there is always something to
-    /// blend toward, grows that delay when packets arrive unevenly, and speeds up or slows down a
-    /// little to hold it instead of jumping. Plain C#: no Unity or networking calls, so it can be tested alone.
+    /// Smooth playback of networked angle pairs: plays slightly in the past, grows the delay when packets
+    /// arrive unevenly and changes speed a little to hold it. Plain C#, testable alone.
     /// </summary>
     public class AngleSnapshotBuffer
     {

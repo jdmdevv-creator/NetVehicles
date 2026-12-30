@@ -4,12 +4,9 @@ using UnityEngine;
 namespace TankPrediction
 {
     /// <summary>
-    /// The visual track for one side: a loop of links wrapped around the sprocket, under the road
-    /// wheels and round the idler, that follows the wheels as the suspension moves and runs at exactly
-    /// the speed the wheels spin, so it never looks like it slips on them. Cosmetic only.
-    ///
-    /// Put it on an empty child of the vehicle's graphical object, placed at the track's sideways
-    /// position. The links are made at runtime; select it in the editor to see the path.
+    /// Visual track for one side: links looped round sprocket, road wheels and idler, following the
+    /// suspension at the wheels' speed. Looks only. Put it on an empty child of the graphical object at
+    /// the track's sideways position; links are made at runtime.
     /// </summary>
     [DefaultExecutionOrder(1050)] // After FishNet's late update, where the wheel visuals are moved and spun.
     public class TankTrack : MonoBehaviour
@@ -138,12 +135,7 @@ namespace TankPrediction
             PlaceLinks();
         }
 
-        /// <summary>
-        /// How far each road wheel's mesh sits below its authored pose at ride height, in this
-        /// object's space. Wheel meshes are authored at the top of their travel and hang lower in
-        /// play, so a belt sized from the authored pose would always be too short. Zero when the
-        /// track has no vehicle (a cinematic copy of the model).
-        /// </summary>
+        /// <summary>How far each road wheel mesh hangs below its authored pose at ride height (zero with no vehicle).</summary>
         private Vector2[] RideOffsets()
         {
             var offsets = new Vector2[_ordered.Length];
@@ -218,12 +210,8 @@ namespace TankPrediction
             return list.ToArray();
         }
 
-        #region Path.
-        /* The loop runs clockwise seen from the right: down round the sprocket, rearward under the
-         * road wheels, up round the idler, and forward along the top. Each pair of neighbours is joined
-         * by the tangent on the outside, and each wheel by the arc between its two tangents. A wheel
-         * pushed up into the loop (a bump) would give an arc the wrong way round; that becomes a short
-         * straight instead, so the belt simply bridges it. */
+        // Clockwise seen from the right: outside tangents between neighbours, arcs round each wheel.
+        // A wheel pushed up into the loop gets a straight instead, so the belt bridges it.
         private void BuildPath(Transform[] wheels, bool wrap, Vector2[] wheelOffsets = null)
         {
             _circles.Clear();
@@ -261,10 +249,7 @@ namespace TankPrediction
             JoinCircles(1f);
         }
 
-        /// <summary>
-        /// Lays the loop round the circles. Obstacle peaks are eased towards where the unwrapped run
-        /// passed by 1 - peakScale: 1 = fully wrapped, 0 = straight across as if they were not there.
-        /// </summary>
+        /// <summary>Lays the loop round the circles; obstacle peaks eased by peakScale (1 wrapped, 0 straight across).</summary>
         private void JoinCircles(float peakScale)
         {
             _joined.Clear();
@@ -276,10 +261,7 @@ namespace TankPrediction
                 _joined.Add(c);
             }
 
-            /* A road wheel lifted above the line between its neighbours (riding a crest, or hung
-             * up on the track's flex) bends the belt inward. A belt cannot wrap a wheel that way:
-             * it runs straight past underneath and the wheel sits on it or floats above. Drop
-             * such wheels, worst first, until every road wheel the belt touches bends it outward. */
+            // The belt can't wrap a road wheel lifted above its neighbours' line: drop those, worst first.
             for (int pass = 0; pass < 16 && _joined.Count > 3; pass++)
             {
                 int m = _joined.Count;
@@ -337,10 +319,7 @@ namespace TankPrediction
             _anchorDistance = NearestDistance(_anchorBottom);
         }
 
-        /// <summary>
-        /// Distance along the loop to the point nearest p, top run excluded. The links are laid out
-        /// from under the anchor wheel even when the belt has left that wheel.
-        /// </summary>
+        /// <summary>Distance along the loop to the point nearest p, top run excluded.</summary>
         private float NearestDistance(Vector2 p)
         {
             float best = float.PositiveInfinity, at = 0f, along = 0f;
@@ -380,12 +359,8 @@ namespace TankPrediction
             return at;
         }
 
-        /* Obstacle wrap. Each lower run (front circle to each road wheel in turn, to the rear circle)
-         * is probed with thin boxes cast outward from inside the loop. Wherever something sticks up
-         * through the belt, the point where the belt's outer face would rest on it is kept. The belt
-         * then stretches over the outermost of those points, like a string pulled over pegs: the
-         * points become zero-radius circles between the two wheels, and the usual tangent joining
-         * lays straight runs from wheel to peak to wheel. Points under that hull are dropped. */
+        // Obstacle wrap: probe each lower run for anything poking through the belt, then stretch the
+        // belt over the outermost points like a string over pegs (they join as zero-radius circles).
         private void WrapObstacles()
         {
             if (_vehicleRoot == null)
@@ -510,12 +485,9 @@ namespace TankPrediction
             chord > 1e-4f ? 8f * depth * depth / (3f * chord) : 0f;
 
         /// <summary>
-        /// Keeps the loop at the belt's fixed length. Slack goes into the top run, which droops; when
-        /// the loop needs more belt than there is, the top run pulls straight and then the belt rides
-        /// flatter over any obstacles. Whatever is left past both (the droop limit, or a loop too
-        /// long even straight across) is spread over the links as a little bunching or stretch.
+        /// Keeps the belt's fixed length: slack droops the top run; too little pulls it straight, then
+        /// flattens it over obstacles; any rest is a little bunching or stretch. deltaTime &lt; 0 snaps, 0 holds.
         /// </summary>
-        /// <param name="deltaTime">Time to ease the droop by; negative snaps it, 0 holds it.</param>
         private void ApplyTension(float deltaTime)
         {
             if (_targetLength <= 0f || _topSegment < 0 || _topSegment >= _segments.Count)
@@ -649,9 +621,7 @@ namespace TankPrediction
             tangent = Vector2.right;
             normal = Vector2.up;
         }
-        #endregion
 
-        #region Links.
         private void CreateLinks(int count)
         {
             Mesh mesh = BuildLinkMesh();
@@ -724,7 +694,6 @@ namespace TankPrediction
                 triangles.AddRange(new[] { start, start + 2, start + 1, start, start + 3, start + 2 });
             }
         }
-        #endregion
 
         private void OnDrawGizmosSelected()
         {
