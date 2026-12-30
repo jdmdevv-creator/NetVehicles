@@ -126,6 +126,9 @@ namespace TankPrediction
         /// the world yaw to face in degrees (leave out to keep it). Used only on the machine that
         /// controls the drone; holds until set again.
         /// </summary>
+        /// <summary>Top speed across the ground without boost, meters/second.</summary>
+        public float MaxSpeed => _maxSpeed;
+
         public void SetInput(Vector2 move, float lift, bool boost, float heading = float.NaN)
         {
             _inputMove = move;
@@ -200,7 +203,6 @@ namespace TankPrediction
             _prb.AngularVelocity(new Vector3(0f, yawRate * Mathf.Deg2Rad, 0f));
 
             AddGravity();
-            ApplyAddOnForces(new VehicleControls { Throttle = d.Move.y, Steer = d.Move.x }, dt);
             SimulateForces();
         }
 

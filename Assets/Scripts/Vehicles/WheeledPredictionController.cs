@@ -81,6 +81,8 @@ namespace TankPrediction
         public float DriveSpeed => _driveSpeed;
         /// <summary>Front steered wheel's angle, degrees, positive right.</summary>
         public float SteerAngle => _steerAngle;
+        /// <summary>Tightest turn at full lock, meters from the turning point to the middle of the fixed axles. 0 with no steered wheels.</summary>
+        public float MinTurnRadius => _steerWheelbase > 0.01f ? _steerWheelbase / Mathf.Tan(_maxSteerAngle * Mathf.Deg2Rad) : 0f;
 
         private float _driveSpeed;
         private float _steerAngle;
@@ -175,7 +177,7 @@ namespace TankPrediction
             d.Steer = Axis(d.Steer);
 
             UpdateDrive(d, dt);
-            SimulateHull(new VehicleControls { Throttle = d.Throttle, Steer = d.Steer, Brake = d.Brake }, dt, state);
+            SimulateHull(d.Brake, dt, state);
         }
 
         [Reconcile]

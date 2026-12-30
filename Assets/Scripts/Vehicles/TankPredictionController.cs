@@ -221,7 +221,7 @@ namespace TankPrediction
             d.Steer = Axis(d.Steer);
 
             UpdateTrackSpeeds(d, dt);
-            SimulateHull(new VehicleControls { Throttle = d.Throttle, Steer = d.Steer, Brake = d.Brake }, dt, state);
+            SimulateHull(d.Brake, dt, state);
         }
 
         [Reconcile]

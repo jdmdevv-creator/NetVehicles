@@ -81,7 +81,6 @@ namespace TankPrediction
         private Vector3[] _edgeForces;  // what the suspension already pushes sideways through an edge
         private int[] _antiRollPartners; // -1 when unpaired
         private float _deepestPenetration;
-        private VehicleControls _controls;
 
         // Last input set through SetInput.
         protected float _inputThrottle;
@@ -287,10 +286,9 @@ namespace TankPrediction
         }
 
         /// <summary>Everything after the drive update: wheel and hull forces, depenetration, then the physics step's forces.</summary>
-        protected void SimulateHull(in VehicleControls controls, float dt, ReplicateState state)
+        protected void SimulateHull(bool brake, float dt, ReplicateState state)
         {
-            _controls = controls;
-            ApplyWheelForces(controls.Brake, dt, state);
+            ApplyWheelForces(brake, dt, state);
             ApplyHullForces();
             ApplyDepenetration();
             SimulateForces();
@@ -342,9 +340,6 @@ namespace TankPrediction
 
             // What friction must resist: gravity now; suspension and the rest as they queue.
             AddGravity();
-
-            // Add-ons (floating, say) push now, so friction below knows what it has to resist.
-            ApplyAddOnForces(_controls, dt);
 
             if (_groundedWheelCount == 0)
                 return;

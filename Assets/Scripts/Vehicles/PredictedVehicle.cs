@@ -29,7 +29,6 @@ namespace TankPrediction
         protected readonly PredictionRigidbody _prb = new();
 
         private uint _extrapolatedTicks;
-        private IVehicleForces[] _addOns = new IVehicleForces[0];
 
         public Rigidbody Body => _prb.Rigidbody;
 
@@ -128,7 +127,6 @@ namespace TankPrediction
         protected virtual void Awake()
         {
             Rigidbody rb = GetComponent<Rigidbody>();
-            _addOns = GetComponents<IVehicleForces>();
 
             // Gravity goes through AddGravity, so the pending force is everything the hull feels.
             _useGravity = rb.useGravity;
@@ -154,13 +152,6 @@ namespace TankPrediction
         {
             // Fewer sends means fewer client replays and less bandwidth. Clients still build their own every tick.
             return IsServerStarted && _serverReconcileInterval > 1 && TimeManager.LocalTick % _serverReconcileInterval != 0;
-        }
-
-        /// <summary>Lets every <see cref="IVehicleForces"/> add-on push the hull. Once per tick, before <see cref="SimulateForces"/>.</summary>
-        protected void ApplyAddOnForces(in VehicleControls controls, float dt)
-        {
-            for (int i = 0; i < _addOns.Length; i++)
-                _addOns[i].ApplyForces(this, controls, dt);
         }
 
         /// <summary>For ticks with no input yet: the last known input for a few ticks, then <paramref name="outOfInput"/>.</summary>
